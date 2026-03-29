@@ -1,0 +1,138 @@
+---
+# ============================================================
+#  Rôle : database
+#  Objectif : Installer MySQL Server + créer DB + utilisateur
+#  IP      : 192.168.56.20 (Zone LAN)
+#
+#  Accès MySQL depuis le LAN :
+#    host    : 192.168.56.20
+#    port    : 3306
+#    user    : webuser
+#    pass    : WebPass123!
+#    db      : appdb
+# ============================================================
+
+# ---- Mise à jour système ----
+- name: Mettre à jour le cache apt
+  apt:
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Installer MySQL Server + pilotes Python pour Ansible
+  apt:
+    name:
+      - mysql-server
+      - python3-mysqldb
+      - python3-pymysql
+    state: present
+
+# ---- Démarrer MySQL ----
+- name: Démarrer et activer MySQL au boot
+  systemd:
+    name: mysql
+    state: started
+    enabled: true
+
+# ---- Configurer l'écoute sur l'IP LAN uniquement ----
+- name: Configurer MySQL - bind sur IP LAN (192.168.56.20)
+  lineinfile:
+    path: /etc/mysql/mysql.conf.d/mysqld.cnf
+    regexp: '^bind-address\s*='
+    line: "bind-address = {{ mysql_bind_address | default('192.168.56.20') }}"
+    backup: true
+  notify: Redémarrer MySQL
+
+# Forcer le handler maintenant pour que MySQL soit prêt
+- name: Flush handlers (redémarrer MySQL si besoin)
+  meta: flush_handlers
+
+# ---- Attendre que MySQL soit disponible ----
+- name: Laisser MySQL démarrer (pause de sécurité)
+  pause:
+    seconds: 5
+
+- name: Attendre que MySQL écoute sur le bon port
+  wait_for:
+    host: "{{ mysql_bind_address | default('192.168.56.20') }}"
+    port: 3306
+    timeout: 60
+
+# ---- Créer la base de données et l'utilisateur ----
+- name: Créer la base de données applicative (appdb)
+  mysql_db:
+    name: appdb
+    state: present
+    login_unix_socket: /var/run/mysqld/mysqld.sock
+
+- name: Créer l'utilisateur webuser (accès depuis tout le LAN)
+  mysql_user:
+    name: webuser
+    password: "WebPass123!"
+    priv: "appdb.*:ALL"
+    host: "192.168.56.%"
+    state: present
+    login_unix_socket: /var/run/mysqld/mysqld.sock
+
+- name: Appliquer les privilèges MySQL
+  command: mysql -e "FLUSH PRIVILEGES;"
+  changed_when: false
+
+# ---- Route statique : DB -> DMZ via Firewall ----
+# Sans cette route, le DB VM ne sait pas comment joindre 192.168.57.x
+- name: Détecter l'interface LAN du DB (IP 192.168.56.20)
+  shell: "ip -4 addr show | grep '192.168.56.20' | awk '{print $NF}'"
+  register: lan_iface
+  changed_when: false
+  tags: [routing]
+
+- name: Ajouter route statique vers DMZ (via Firewall 192.168.56.10)
+  command: "ip route replace 192.168.57.0/24 via 192.168.56.10 dev {{ lan_iface.stdout }}"
+  changed_when: true
+  tags: [routing]
+
+- name: Créer service systemd pour route statique persistante
+  copy:
+    dest: /etc/systemd/system/static-routes.service
+    mode: '0644'
+    content: |
+      [Unit]
+      Description=Route statique LAN vers DMZ via Firewall
+      After=network-online.target
+      Wants=network-online.target
+
+      [Service]
+      Type=oneshot
+      ExecStart=/sbin/ip route replace 192.168.57.0/24 via 192.168.56.10
+      RemainAfterExit=yes
+
+      [Install]
+      WantedBy=multi-user.target
+  tags: [routing]
+
+- name: Activer et démarrer le service de route statique
+  systemd:
+    name: static-routes
+    daemon_reload: true
+    enabled: true
+    state: started
+  tags: [routing]
+
+# ---- Vérifications finales ----
+- name: Vérifier le statut MySQL
+  command: systemctl is-active mysql
+  register: mysql_active
+  changed_when: false
+
+- name: Vérifier les bases de données existantes
+  shell: mysql -e "SHOW DATABASES;" 2>/dev/null
+  register: db_list
+  changed_when: false
+
+- name: Résumé configuration base de données
+  debug:
+    msg:
+      - "MySQL statut : {{ mysql_active.stdout }}"
+      - "Bases de données : {{ db_list.stdout_lines }}"
+      - "Bind address    : 192.168.56.20:3306"
+      - "Utilisateur     : webuser (accès 192.168.56.x)"
+      - "Base de données : appdb"

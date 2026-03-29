@@ -1,0 +1,135 @@
+---
+# ============================================================
+#  Rôle : firewall
+#  Objectif : Activer le routage IP + configurer iptables
+#
+#  Règles réseau appliquées :
+#    - NAT MASQUERADE vers Internet (via interface WAN)
+#    - LAN  -> WEB  : autorisé (HTTP + ICMP)
+#    - WEB  -> DB   : BLOQUÉ
+#    - LAN  -> Internet : autorisé
+#    - DMZ  -> Internet : autorisé
+# ============================================================
+
+# ---- Mise à jour et installation des paquets ----
+- name: Mettre à jour le cache apt
+  apt:
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Installer iptables-persistent et outils réseau
+  apt:
+    name:
+      - iptables
+      - iptables-persistent
+      - net-tools
+      - iproute2
+    state: present
+
+# ---- Activer l'IP Forwarding ----
+- name: Activer l'IP Forwarding (permanent via sysctl)
+  sysctl:
+    name: net.ipv4.ip_forward
+    value: '1'
+    sysctl_set: true
+    state: present
+    reload: true
+
+# ---- Détecter dynamiquement l'interface WAN (NAT VirtualBox) ----
+- name: Détecter l'interface WAN (route par défaut)
+  shell: "ip route show default | awk '/default/ {print $5}' | head -1"
+  register: wan_interface
+  changed_when: false
+
+- name: Afficher l'interface WAN détectée
+  debug:
+    msg: "Interface WAN (NAT) détectée : {{ wan_interface.stdout }}"
+
+# ---- Appliquer les règles iptables via un script shell ----
+- name: Appliquer les règles iptables
+  shell: |
+    WAN="{{ wan_interface.stdout }}"
+
+    # ======== Vider toutes les règles existantes ========
+    iptables -F
+    iptables -t nat -F
+    iptables -t mangle -F
+    iptables -X
+
+    # ======== Politiques par défaut ========
+    iptables -P INPUT   ACCEPT  # SSH Vagrant toujours accessible
+    iptables -P FORWARD DROP    # Tout le forwarding bloqué par défaut
+    iptables -P OUTPUT  ACCEPT
+
+    # ======== NAT : Masquerade vers Internet via WAN ========
+    iptables -t nat -A POSTROUTING -o "$WAN" -j MASQUERADE
+
+    # ======== Autoriser connexions établies / liées ========
+    iptables -A FORWARD -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+
+    # ======== RÈGLE 1 : LAN -> WEB (HTTP port 80) ========
+    iptables -A FORWARD \
+      -s 192.168.56.0/24 \
+      -d 192.168.57.20 \
+      -p tcp --dport 80 \
+      -j ACCEPT
+
+    # ======== RÈGLE 2 : LAN -> WEB (ICMP / ping) ========
+    iptables -A FORWARD \
+      -s 192.168.56.0/24 \
+      -d 192.168.57.20 \
+      -p icmp \
+      -j ACCEPT
+
+    # ======== RÈGLE 3 : BLOQUER WEB -> DB (toute connexion) ========
+    iptables -A FORWARD \
+      -s 192.168.57.0/24 \
+      -d 192.168.56.20 \
+      -j DROP
+
+    # ======== RÈGLE 4 : LAN -> Internet ========
+    iptables -A FORWARD \
+      -s 192.168.56.0/24 \
+      -o "$WAN" \
+      -j ACCEPT
+
+    # ======== RÈGLE 5 : DMZ -> Internet ========
+    iptables -A FORWARD \
+      -s 192.168.57.0/24 \
+      -o "$WAN" \
+      -j ACCEPT
+
+    echo "OK: Regles iptables appliquees (WAN=$WAN)"
+  args:
+    executable: /bin/bash
+  register: iptables_result
+  changed_when: true
+
+- name: Résultat de l'application des règles
+  debug:
+    msg: "{{ iptables_result.stdout }}"
+
+# ---- Persister les règles au redémarrage ----
+- name: Sauvegarder les règles iptables IPv4
+  shell: |
+    mkdir -p /etc/iptables
+    iptables-save > /etc/iptables/rules.v4
+  args:
+    executable: /bin/bash
+
+- name: Activer netfilter-persistent au démarrage
+  systemd:
+    name: netfilter-persistent
+    enabled: true
+    state: started
+  ignore_errors: true
+
+# ---- Récapitulatif des règles actives ----
+- name: Lister les règles FORWARD actives
+  shell: iptables -L FORWARD -n -v --line-numbers
+  register: fw_rules
+  changed_when: false
+
+- name: Règles FORWARD actives
+  debug:
+    msg: "{{ fw_rules.stdout_lines }}"

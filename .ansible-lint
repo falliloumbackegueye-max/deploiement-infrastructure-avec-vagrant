@@ -1,0 +1,18 @@
+---
+profile: min
+
+exclude_paths:
+  - .vagrant/
+  - .git/
+  - roles/*/molecule/
+
+# Règles à ignorer (justification en commentaire)
+skip_list:
+  - yaml[line-length]           # Géré séparément par yamllint
+  - no-changed-when             # Certains shells ont changed_when explicite
+  - command-instead-of-module   # ip, iptables n'ont pas de module Ansible natif
+  - shell                       # Les scripts shell complexes sont intentionnels
+
+warn_list:
+  - experimental
+  - name[casing]

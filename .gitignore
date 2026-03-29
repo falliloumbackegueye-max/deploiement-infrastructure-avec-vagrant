@@ -1,0 +1,36 @@
+# ---- Vagrant ----
+.vagrant/
+*.retry
+
+# ---- Ansible ----
+*.log
+/tmp/
+.ansible/
+
+# ---- Python / pip ----
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+.pytest_cache/
+pip-*.txt
+
+# ---- Molecule (cache local) ----
+roles/*/molecule/.cache/
+roles/*/molecule/default/.molecule/
+.cache/
+
+# ---- IDE / éditeurs ----
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# ---- OS ----
+.DS_Store
+Thumbs.db
+
+# ---- Claude Code (config locale) ----
+.claude/

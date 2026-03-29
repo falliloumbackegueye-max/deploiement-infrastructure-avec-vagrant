@@ -1,0 +1,207 @@
+---
+# ============================================================
+#  Pipeline CI/CD — Infrastructure Vagrant + Ansible
+#
+#  Étapes :
+#    1. lint        : yamllint + ansible-lint (parallèle, rapide)
+#    2. molecule-*  : test des 3 rôles avec Docker (parallèle)
+#    3. report      : résumé final
+#
+#  Note : vagrant up n'est pas exécutable sur GitHub Actions
+#  (pas de virtualisation imbriquée VirtualBox).
+#  Les rôles Ansible sont testés individuellement via Molecule.
+# ============================================================
+
+name: CI/CD — Ansible Roles (Lint + Molecule)
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+    paths:
+      - "roles/**"
+      - "playbook.yml"
+      - "ansible.cfg"
+      - ".github/workflows/ci-cd.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "roles/**"
+      - "playbook.yml"
+
+env:
+  PY_COLORS: "1"
+  ANSIBLE_FORCE_COLOR: "1"
+  MOLECULE_NO_LOG: "false"
+
+# ============================================================
+# JOBS
+# ============================================================
+jobs:
+
+  # ----------------------------------------------------------
+  # JOB 1 : Lint — yamllint + ansible-lint
+  # Porte d'entrée : bloque les 3 jobs Molecule si échec
+  # ----------------------------------------------------------
+  lint:
+    name: "Lint (yamllint + ansible-lint)"
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Installer les outils de lint
+        run: pip install yamllint ansible ansible-lint
+
+      - name: "yamllint — vérifier tous les fichiers YAML"
+        run: yamllint -c .yamllint.yml .
+
+      - name: "ansible-lint — vérifier playbook et rôles"
+        run: ansible-lint playbook.yml
+
+      - name: "Vagrantfile — vérification syntaxe Ruby"
+        run: ruby -c Vagrantfile
+
+  # ----------------------------------------------------------
+  # JOB 2 : Molecule — Rôle firewall
+  # privileged: true pour iptables + sysctl
+  # ----------------------------------------------------------
+  molecule-firewall:
+    name: "Molecule — firewall"
+    runs-on: ubuntu-22.04
+    needs: lint
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Installer Molecule + driver Docker
+        run: |
+          pip install \
+            ansible \
+            molecule \
+            "molecule-plugins[docker]" \
+            docker
+
+      - name: Pull image Docker (pré-cache)
+        run: docker pull geerlingguy/docker-ubuntu2204-ansible:latest
+
+      - name: "molecule test — firewall"
+        run: molecule test
+        working-directory: roles/firewall
+        timeout-minutes: 20
+
+  # ----------------------------------------------------------
+  # JOB 3 : Molecule — Rôle webserver
+  # skip-tags: routing (ip route non testable dans Docker)
+  # ----------------------------------------------------------
+  molecule-webserver:
+    name: "Molecule — webserver"
+    runs-on: ubuntu-22.04
+    needs: lint
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Installer Molecule + driver Docker
+        run: |
+          pip install \
+            ansible \
+            molecule \
+            "molecule-plugins[docker]" \
+            docker
+
+      - name: Pull image Docker (pré-cache)
+        run: docker pull geerlingguy/docker-ubuntu2204-ansible:latest
+
+      - name: "molecule test — webserver"
+        run: molecule test
+        working-directory: roles/webserver
+        timeout-minutes: 20
+
+  # ----------------------------------------------------------
+  # JOB 4 : Molecule — Rôle database
+  # skip-tags: routing + mysql_bind_address=127.0.0.1
+  # ----------------------------------------------------------
+  molecule-database:
+    name: "Molecule — database"
+    runs-on: ubuntu-22.04
+    needs: lint
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Installer Molecule + driver Docker
+        run: |
+          pip install \
+            ansible \
+            molecule \
+            "molecule-plugins[docker]" \
+            docker
+
+      - name: Pull image Docker (pré-cache)
+        run: docker pull geerlingguy/docker-ubuntu2204-ansible:latest
+
+      - name: "molecule test — database"
+        run: molecule test
+        working-directory: roles/database
+        timeout-minutes: 20
+
+  # ----------------------------------------------------------
+  # JOB 5 : Rapport final (s'exécute toujours)
+  # ----------------------------------------------------------
+  report:
+    name: "Pipeline Status"
+    runs-on: ubuntu-22.04
+    needs: [molecule-firewall, molecule-webserver, molecule-database]
+    if: always()
+
+    steps:
+      - name: Afficher les résultats
+        run: |
+          echo "======================================="
+          echo "  Résultats du Pipeline CI/CD"
+          echo "======================================="
+          echo "  Lint        : ${{ needs.lint.result }}"
+          echo "  Firewall    : ${{ needs.molecule-firewall.result }}"
+          echo "  WebServer   : ${{ needs.molecule-webserver.result }}"
+          echo "  Database    : ${{ needs.molecule-database.result }}"
+          echo "======================================="
+
+      - name: Echec si un job Molecule a échoué
+        if: |
+          needs.molecule-firewall.result  != 'success' ||
+          needs.molecule-webserver.result != 'success' ||
+          needs.molecule-database.result  != 'success'
+        run: |
+          echo "Un ou plusieurs tests Molecule ont échoué."
+          exit 1

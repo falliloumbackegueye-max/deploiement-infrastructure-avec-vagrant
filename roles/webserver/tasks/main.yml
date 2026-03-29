@@ -1,0 +1,161 @@
+---
+# ============================================================
+#  Rôle : webserver
+#  Objectif : Installer Nginx + Node.js + déployer le site web
+#  IP       : 192.168.57.20 (DMZ)
+#  Accès    : http://localhost:8080 depuis le PC hôte
+# ============================================================
+
+# ---- Mise à jour système ----
+- name: Mettre à jour le cache apt
+  apt:
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Installer Nginx
+  apt:
+    name: nginx
+    state: present
+
+# ---- Installation Node.js via NodeSource (LTS v20) ----
+- name: Installer les dépendances pour NodeSource
+  apt:
+    name:
+      - curl
+      - gnupg
+      - ca-certificates
+      - apt-transport-https
+    state: present
+
+- name: Télécharger et exécuter le script NodeSource (Node.js 20 LTS)
+  shell: |
+    curl -fsSL https://deb.nodesource.com/setup_20.x | bash -
+  args:
+    executable: /bin/bash
+    creates: /etc/apt/sources.list.d/nodesource.list
+  changed_when: true
+
+- name: Installer Node.js et npm
+  apt:
+    name: nodejs
+    state: present
+    update_cache: true
+
+- name: Vérifier les versions installées
+  shell: |
+    echo "Node.js : $(node --version)"
+    echo "npm     : $(npm --version)"
+  register: versions
+  changed_when: false
+
+- name: Afficher les versions Node.js / npm
+  debug:
+    msg: "{{ versions.stdout_lines }}"
+
+# ---- Déploiement du site web ----
+- name: Déployer index.html dans /var/www/html
+  copy:
+    src: index.html
+    dest: /var/www/html/index.html
+    owner: www-data
+    group: www-data
+    mode: '0644'
+  notify: Recharger Nginx
+
+- name: Supprimer la page par défaut Nginx
+  file:
+    path: /var/www/html/index.nginx-debian.html
+    state: absent
+
+# ---- Configuration Nginx ----
+- name: Configurer le vhost Nginx par défaut
+  copy:
+    dest: /etc/nginx/sites-available/default
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      server {
+          listen 80 default_server;
+          listen [::]:80 default_server;
+
+          root /var/www/html;
+          index index.html;
+
+          server_name _;
+
+          location / {
+              try_files $uri $uri/ =404;
+          }
+
+          # En-têtes de sécurité basiques
+          add_header X-Frame-Options "SAMEORIGIN";
+          add_header X-Content-Type-Options "nosniff";
+
+          access_log /var/log/nginx/access.log;
+          error_log  /var/log/nginx/error.log;
+      }
+  notify: Recharger Nginx
+
+- name: Tester la configuration Nginx
+  command: nginx -t
+  changed_when: false
+
+- name: Démarrer et activer Nginx
+  systemd:
+    name: nginx
+    state: started
+    enabled: true
+
+- name: Vérifier que le port 80 est ouvert
+  wait_for:
+    port: 80
+    host: 0.0.0.0
+    timeout: 30
+
+# ---- Route statique : Web -> LAN via Firewall ----
+# Nécessaire pour que le firewall puisse tester le blocage WEB->DB
+- name: Détecter l'interface DMZ du Web (IP 192.168.57.20)
+  shell: "ip -4 addr show | grep '192.168.57.20' | awk '{print $NF}'"
+  register: dmz_iface
+  changed_when: false
+  tags: [routing]
+
+- name: Ajouter route statique vers LAN (via Firewall 192.168.57.10)
+  command: "ip route replace 192.168.56.0/24 via 192.168.57.10 dev {{ dmz_iface.stdout }}"
+  changed_when: true
+  tags: [routing]
+
+- name: Créer service systemd pour route statique persistante
+  copy:
+    dest: /etc/systemd/system/static-routes.service
+    mode: '0644'
+    content: |
+      [Unit]
+      Description=Route statique DMZ vers LAN via Firewall
+      After=network-online.target
+      Wants=network-online.target
+
+      [Service]
+      Type=oneshot
+      ExecStart=/sbin/ip route replace 192.168.56.0/24 via 192.168.57.10
+      RemainAfterExit=yes
+
+      [Install]
+      WantedBy=multi-user.target
+  tags: [routing]
+
+- name: Activer et démarrer le service de route statique
+  systemd:
+    name: static-routes
+    daemon_reload: true
+    enabled: true
+    state: started
+  tags: [routing]
+
+- name: Statut final du serveur web
+  debug:
+    msg:
+      - "Nginx actif sur 192.168.57.20:80"
+      - "Accès hôte : http://localhost:8080"
+      - "Node.js disponible pour applications futures"

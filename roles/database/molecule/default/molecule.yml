@@ -1,0 +1,49 @@
+---
+# ============================================================
+#  Molecule – Rôle database
+#  Image : geerlingguy/docker-ubuntu2204-ansible (systemd)
+#
+#  Adaptations Docker :
+#    - mysql_bind_address: 127.0.0.1  (192.168.56.20 inexistante)
+#    - skip-tags: routing             (ip route non fonctionnel)
+# ============================================================
+
+dependency:
+  name: galaxy
+
+driver:
+  name: docker
+
+platforms:
+  - name: instance-database
+    image: geerlingguy/docker-ubuntu2204-ansible:latest
+    pre_build_image: true
+    privileged: false
+    command: /lib/systemd/systemd
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+    cgroupns_mode: host
+
+provisioner:
+  name: ansible
+  config_options:
+    defaults:
+      interpreter_python: auto_silent
+      host_key_checking: false
+  options:
+    skip-tags: "routing"    # Ignore les tâches ip route (VM-spécifiques)
+  inventory:
+    host_vars:
+      instance-database:
+        # Remplace 192.168.56.20 (inexistante en Docker) par 127.0.0.1
+        mysql_bind_address: "127.0.0.1"
+  env:
+    ANSIBLE_FORCE_COLOR: "1"
+
+verifier:
+  name: ansible
+
+lint: |
+  set -e
+  yamllint .
+  ansible-lint

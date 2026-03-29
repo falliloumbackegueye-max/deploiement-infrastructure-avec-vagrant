@@ -1,0 +1,61 @@
+---
+- name: Verify – WebServer
+  hosts: all
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Vérifier que Nginx est installé
+      command: nginx -v
+      register: nginx_v
+      changed_when: false
+
+    - name: Vérifier que Nginx est actif
+      command: systemctl is-active nginx
+      register: nginx_status
+      changed_when: false
+
+    - name: Assertion Nginx actif
+      assert:
+        that: nginx_status.stdout == "active"
+        fail_msg: "Nginx n'est pas actif (état: {{ nginx_status.stdout }})"
+        success_msg: "Nginx est actif"
+
+    - name: Vérifier que Node.js est installé
+      command: node --version
+      register: node_v
+      changed_when: false
+
+    - name: Assertion Node.js v20
+      assert:
+        that: node_v.stdout is match('v20\\..*')
+        fail_msg: "Node.js v20 attendu, obtenu : {{ node_v.stdout }}"
+        success_msg: "Node.js {{ node_v.stdout }} installé"
+
+    - name: Vérifier que npm est installé
+      command: npm --version
+      changed_when: false
+
+    - name: Vérifier que index.html est déployé
+      stat:
+        path: /var/www/html/index.html
+      register: index_file
+
+    - name: Assertion index.html présent
+      assert:
+        that: index_file.stat.exists
+        fail_msg: "/var/www/html/index.html absent"
+        success_msg: "index.html déployé correctement"
+
+    - name: Vérifier que Nginx répond sur le port 80
+      uri:
+        url: http://localhost:80
+        method: GET
+        status_code: 200
+      register: http_response
+
+    - name: Assertion réponse HTTP 200
+      assert:
+        that: http_response.status == 200
+        fail_msg: "Nginx ne répond pas (code: {{ http_response.status }})"
+        success_msg: "Nginx répond HTTP 200"

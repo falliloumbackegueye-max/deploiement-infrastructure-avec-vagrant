@@ -1,0 +1,53 @@
+---
+- name: Verify – Firewall
+  hosts: all
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Vérifier que iptables est installé
+      command: which iptables
+      changed_when: false
+
+    - name: Vérifier que iptables-persistent est installé
+      command: dpkg -s iptables-persistent
+      changed_when: false
+
+    - name: Lire la valeur de ip_forward
+      command: sysctl net.ipv4.ip_forward
+      register: ip_forward
+      changed_when: false
+
+    - name: Assertion ip_forward = 1
+      assert:
+        that: "'net.ipv4.ip_forward = 1' in ip_forward.stdout"
+        fail_msg: "IP forwarding non activé (attendu : 1)"
+        success_msg: "IP forwarding activé"
+
+    - name: Vérifier la chaîne FORWARD iptables
+      command: iptables -L FORWARD -n
+      register: forward_chain
+      changed_when: false
+
+    - name: Assertion politique FORWARD = DROP
+      assert:
+        that: "'policy DROP' in forward_chain.stdout"
+        fail_msg: "Politique FORWARD n'est pas DROP"
+        success_msg: "Politique FORWARD correctement configurée (DROP)"
+
+    - name: Vérifier la règle ACCEPT LAN -> WEB (port 80)
+      command: iptables -L FORWARD -n
+      register: fw_rules
+      changed_when: false
+
+    - name: Assertion règle LAN->WEB présente
+      assert:
+        that: "'192.168.56.0/24' in fw_rules.stdout and '192.168.57.20' in fw_rules.stdout"
+        fail_msg: "Règle LAN->WEB absente"
+        success_msg: "Règle LAN->WEB présente"
+
+    - name: Assertion règle DROP WEB->DB présente
+      assert:
+        that: "'192.168.57.0/24' in fw_rules.stdout and '192.168.56.20' in fw_rules.stdout"
+        fail_msg: "Règle DROP WEB->DB absente"
+        success_msg: "Règle DROP WEB->DB présente"

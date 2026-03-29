@@ -1,0 +1,40 @@
+---
+extends: default
+
+rules:
+  # Les scripts shell embarqués dans les tâches sont parfois longs
+  line-length:
+    max: 160
+    level: warning
+
+  # Ansible utilise "true/false" mais aussi "yes/no" dans certains modules
+  truthy:
+    allowed-values: ["true", "false", "yes", "no"]
+    check-keys: false
+
+  # Requis par ansible-lint
+  comments-indentation: false
+  octal-values:
+    forbid-implicit-octal: true
+    forbid-explicit-octal: true
+
+  # Commentaires : 1 espace minimum après le #
+  comments:
+    min-spaces-from-content: 1
+
+  # Pas de contrainte stricte sur les accolades
+  braces:
+    min-spaces-inside: 0
+    max-spaces-inside: 1
+
+  brackets:
+    min-spaces-inside: 0
+    max-spaces-inside: 1
+
+  # Les fichiers peuvent commencer sans ---
+  document-start: disable
+
+ignore: |
+  .vagrant/
+  .git/
+  node_modules/

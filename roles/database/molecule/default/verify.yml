@@ -1,0 +1,49 @@
+---
+- name: Verify – Database
+  hosts: all
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Vérifier que MySQL est installé
+      command: mysql --version
+      changed_when: false
+
+    - name: Vérifier que MySQL est actif
+      command: systemctl is-active mysql
+      register: mysql_status
+      changed_when: false
+
+    - name: Assertion MySQL actif
+      assert:
+        that: mysql_status.stdout == "active"
+        fail_msg: "MySQL n'est pas actif (état: {{ mysql_status.stdout }})"
+        success_msg: "MySQL est actif"
+
+    - name: Vérifier que la base appdb existe
+      command: mysql -e "SHOW DATABASES LIKE 'appdb';"
+      register: db_check
+      changed_when: false
+
+    - name: Assertion base appdb présente
+      assert:
+        that: "'appdb' in db_check.stdout"
+        fail_msg: "Base de données appdb absente"
+        success_msg: "Base de données appdb présente"
+
+    - name: Vérifier que l'utilisateur webuser existe
+      command: mysql -e "SELECT User FROM mysql.user WHERE User='webuser';"
+      register: user_check
+      changed_when: false
+
+    - name: Assertion utilisateur webuser présent
+      assert:
+        that: "'webuser' in user_check.stdout"
+        fail_msg: "Utilisateur webuser absent"
+        success_msg: "Utilisateur webuser présent"
+
+    - name: Vérifier que MySQL écoute sur le port 3306
+      wait_for:
+        host: 127.0.0.1
+        port: 3306
+        timeout: 10
